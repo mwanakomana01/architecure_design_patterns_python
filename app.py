@@ -6,46 +6,11 @@ from datetime import datetime, timedelta
 from flask import Flask, jsonify, request
 
 from decorators.request_log import request_log
+from models.const import ACTIVITY_FOR_API, LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
+from models.enums import ActivityLevel
 from singleton.requests import Requests
 
 app = Flask(__name__)
-
-# Weekly calories burned while keeping the same body weight, adults age 19+.
-# min is the oldest age group, max is ages 19-30, daily figure times 7.
-# not active, little activity, active, very active: normal-weight U.S. adults,
-# National Academies of Sciences, Engineering, and Medicine, Dietary Reference
-# Intakes for Energy (2023), Appendix M, Tables M-3 and M-4.
-# moderate: Dietary Guidelines for Americans, 2020-2025, Table A2-2.
-LIFESTYLE_ACTIVITY = {
-    "not active": {
-        "male": {"min_calories_per_week": 13461, "max_calories_per_week": 18151},
-        "female": {"min_calories_per_week": 10955, "max_calories_per_week": 14105},
-    },
-    "little activity": {
-        "male": {"min_calories_per_week": 14791, "max_calories_per_week": 19572},
-        "female": {"min_calories_per_week": 12019, "max_calories_per_week": 15218},
-    },
-    "moderate": {
-        "male": {"min_calories_per_week": 15400, "max_calories_per_week": 19600},
-        "female": {"min_calories_per_week": 12600, "max_calories_per_week": 15400},
-    },
-    "active": {
-        "male": {"min_calories_per_week": 16079, "max_calories_per_week": 20804},
-        "female": {"min_calories_per_week": 12978, "max_calories_per_week": 16170},
-    },
-    "very active": {
-        "male": {"min_calories_per_week": 17745, "max_calories_per_week": 22883},
-        "female": {"min_calories_per_week": 14455, "max_calories_per_week": 17752},
-    },
-}
-
-ACTIVITY_FOR_API = {
-    "not active": "sedentary",
-    "little activity": "lightly_active",
-    "moderate": "moderately_active",
-    "active": "very_active",
-    "very active": "extra_active",
-}
 
 
 @app.route("/log", methods=["POST"])
@@ -507,10 +472,10 @@ def _daily_targets():
     else:
         weekly_calories = int(round(total * 7 / 30))
 
-    level = "not active"
-    for name in ("not active", "little activity", "moderate", "active", "very active"):
+    level = ActivityLevel.NOT_ACTIVE
+    for name in ActivityLevel:
         band = LIFESTYLE_ACTIVITY[name][gender]
-        if weekly_calories >= band["min_calories_per_week"]:
+        if weekly_calories >= band[MIN_CAL_PER_WEEK]:
             level = name
 
     api_activity = ACTIVITY_FOR_API[level]
@@ -543,7 +508,7 @@ def _daily_targets():
             "period": period,
             "calories_burned": total,
             "weekly_calories": weekly_calories,
-            "activity_level": level,
+            "activity_level": level.value.replace("_", " "),
             "activity": api_activity,
             "daily_targets": payload.get("daily_targets"),
             "bmr": payload.get("bmr"),
