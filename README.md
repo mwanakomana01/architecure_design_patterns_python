@@ -62,9 +62,15 @@ graph TB
     targets -->|reads| user2[user.json]
     targets -->|reads| logs4[logs.json]
     targets -->|reads| a5[activities.json]
-    targets --> bands[LIFESTYLE_ACTIVITY]
-    bands --> names[ACTIVITY_FOR_API]
-    names -->|calls| macros[Macros API]
+    targets --> bands[LIFESTYLE_ACTIVITY<br/>models/const.py]
+    targets --> names[ACTIVITY_FOR_API<br/>models/const.py]
+    targets -->|calls| macros[Macros API]
+
+    Handlers --> factory[factories/records.py]
+    getCal --> builder[builders/calories_response.py]
+    factory --> models[models/data.py]
+    builder --> models
+    models --> enums[models/enums.py]
     requestLog -->|updates| requests
 ```
 
