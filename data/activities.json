@@ -38,9 +38,5 @@
   {
     "name": "rowing",
     "calories_per_60_min": 520
-  },
-  {
-    "name": "boxing",
-    "calories_per_60_min": 540
   }
 ]
