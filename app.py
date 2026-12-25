@@ -1,13 +1,12 @@
 import json
-import urllib.parse
-import urllib.request
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
-from builders.calories_response import CaloriesResponseBuilder
 from flask import Flask, jsonify, request
 
+from builders.calories_response import CaloriesResponseBuilder
 from decorators.request_log import request_log
+from facades.targets import TargetsError, TargetsFacade
 from factories.records import (
     burned_calories,
     create_activity_logged,
@@ -21,18 +20,14 @@ from factories.records import (
     create_log_request,
     create_log_response,
     create_log_row,
-    create_macros_query,
     create_notice_records,
     create_period_request,
     create_request_stats_response,
-    create_targets_response,
     create_user_profile_response,
-    create_user_records,
     create_user_request,
     create_weekly_goal_reached,
 )
-from models.const import ACTIVITY_FOR_API, LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
-from models.enums import ActivityLevel, Gender, Period
+from models.enums import Gender, Period
 from singleton.requests import Requests
 
 app = Flask(__name__)
@@ -417,111 +412,10 @@ def daily_targets():
 def _daily_targets():
     print("got a targets request", request.args)
     incoming = create_period_request(request.args.get("period"))
-    now = datetime.now()
-
-    if incoming.period == Period.DAY:
-        start = now - timedelta(days=1)
-    elif incoming.period == Period.WEEK:
-        start = now - timedelta(days=7)
-    elif incoming.period == Period.MONTH:
-        start = now - timedelta(days=30)
-    else:
-        return jsonify(asdict(create_error("period must be day, week or month"))), 400
-
     try:
-        user_file = open("data/user.json", "r")
-        user = json.loads(user_file.read())
-        user_file.close()
-    except Exception as err:
-        print("could not read user", err)
-        return jsonify(asdict(create_error("user is not saved"))), 400
-
-    if (
-        "age" not in user
-        or "gender" not in user
-        or "weight_kg" not in user
-        or "height_cm" not in user
-        or "goal" not in user
-    ):
-        return jsonify(asdict(create_error("saved user is missing details"))), 400
-
-    user = create_user_records(user)[0]
-    if user.gender not in [item.value for item in Gender]:
-        return jsonify(asdict(create_error("saved user gender is not supported"))), 400
-
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = create_log_records(json.loads(logs_file.read()))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    total = 0
-    for item in logs:
-        when = datetime.strptime(item.logged_at, "%Y-%m-%dT%H:%M:%S")
-        if when < start or when > now:
-            continue
-
-        activities_file = open("data/activities.json", "r")
-        activities = create_activity_records(json.loads(activities_file.read()))
-        activities_file.close()
-
-        per_hour = None
-        for row in activities:
-            if row.name == item.type:
-                per_hour = row.calories_per_60_min
-                break
-
-        if per_hour is None:
-            print("skipping unknown activity", item.type)
-            continue
-
-        burned = burned_calories(per_hour, float(item.minutes))
-        total = total + burned
-
-    if incoming.period == Period.DAY:
-        weekly_calories = total * 7
-    elif incoming.period == Period.WEEK:
-        weekly_calories = total
-    else:
-        weekly_calories = int(round(total * 7 / 30))
-
-    level = ActivityLevel.NOT_ACTIVE
-    for name in ActivityLevel:
-        band = LIFESTYLE_ACTIVITY[name][user.gender]
-        if weekly_calories >= band[MIN_CAL_PER_WEEK]:
-            level = name
-
-    api_activity = ACTIVITY_FOR_API[level]
-    macros_query = create_macros_query(
-        user.age, user.gender, user.weight_kg, user.height_cm, api_activity, user.goal
-    )
-    query = urllib.parse.urlencode(asdict(macros_query))
-    url = "https://calorieapiadmin.com/api/v1/public/calc/macros?" + query
-    print("calling", url)
-
-    try:
-        outgoing = urllib.request.Request(
-            url, headers={"User-Agent": "calorie-lab/1.0"}
-        )
-        remote = urllib.request.urlopen(outgoing, timeout=10)
-        payload = json.loads(remote.read().decode())
-        remote.close()
-    except Exception as err:
-        print("macros api failed", err)
-        return jsonify(asdict(create_error("could not load daily targets"))), 502
-
-    response = create_targets_response(
-        incoming.period,
-        total,
-        weekly_calories,
-        level.value.replace("_", " "),
-        api_activity,
-        payload.get("daily_targets"),
-        payload.get("bmr"),
-        payload.get("tdee"),
-    )
+        response = TargetsFacade().daily_targets(incoming.period)
+    except TargetsError as err:
+        return jsonify(asdict(create_error(err.message))), err.status
     return jsonify(asdict(response))
 
 

@@ -59,12 +59,15 @@ graph TB
     getCal -->|reads| a4[activities.json]
     postUser -->|writes| user1[user.json]
     stats -->|reads| requests[Requests<br/>singleton/requests.py]
-    targets -->|reads| user2[user.json]
-    targets -->|reads| logs4[logs.json]
-    targets -->|reads| a5[activities.json]
-    targets --> bands[LIFESTYLE_ACTIVITY<br/>models/const.py]
-    targets --> names[ACTIVITY_FOR_API<br/>models/const.py]
-    targets -->|calls| macros[Macros API]
+    targets --> facade[facades/targets.py]
+    facade -->|reads| user2[user.json]
+    facade -->|reads| logs4[logs.json]
+    facade -->|reads| a5[activities.json]
+    facade --> bands[LIFESTYLE_ACTIVITY<br/>models/const.py]
+    facade --> adapter[adapters/macros.py]
+    adapter -->|calls| macros[Macros API]
+    facade --> factory
+    adapter --> factory
 
     Handlers --> factory[factories/records.py]
     getCal --> builder[builders/calories_response.py]
