@@ -1,8 +1,14 @@
 from datetime import datetime
 
-from factories.records import burned_calories, create_calories_log
+from factories.records import (
+    burned_calories,
+    create_activity_logged,
+    create_calories_log,
+    create_weekly_goal_reached,
+)
 from models.const import LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
 from models.enums import ActivityLevel, Period
+from rules.commands import LogSessionCommand, UndoLogCommand
 from rules.strategies import (
     DayPeriodStrategy,
     MonthPeriodStrategy,
@@ -53,6 +59,28 @@ class BusinessRulesService:
             if weekly_calories >= LIFESTYLE_ACTIVITY[name][gender][MIN_CAL_PER_WEEK]:
                 level = name
         return level
+
+    def calculate_calories(self, activities, activity_type, minutes):
+        per_hour = self._per_hour(activities, activity_type)
+        if per_hour is None:
+            return None
+        return burned_calories(per_hour, minutes)
+
+    def build_notices(self, entry, calories, week_total):
+        notices = [
+            create_activity_logged(entry.type, entry.minutes, calories, entry.logged_at)
+        ]
+        if week_total >= 500:
+            print("weekly goal reached", week_total)
+            notices.append(create_weekly_goal_reached(week_total, entry.logged_at))
+        return notices
+
+    def log_session(self, activities, logs, notices, activity_type, minutes):
+        command = LogSessionCommand(self, activity_type, minutes)
+        return command.execute(activities, logs, notices)
+
+    def undo_last(self, logs):
+        return UndoLogCommand().execute(logs)
 
     def _per_hour(self, activities, activity_type):
         for row in activities:
