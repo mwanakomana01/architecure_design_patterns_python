@@ -1,0 +1,61 @@
+from datetime import datetime
+
+from factories.records import burned_calories, create_calories_log
+from models.const import LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
+from models.enums import ActivityLevel, Period
+from rules.strategies import (
+    DayPeriodStrategy,
+    MonthPeriodStrategy,
+    WeekPeriodStrategy,
+)
+
+
+class BusinessRulesService:
+    def __init__(self):
+        self._period_strategies = {
+            Period.DAY: DayPeriodStrategy(),
+            Period.WEEK: WeekPeriodStrategy(),
+            Period.MONTH: MonthPeriodStrategy(),
+        }
+
+    def resolve_period_window(self, period, now=None):
+        strategy = self._period_strategies.get(period)
+        if strategy is None:
+            return None
+        moment = datetime.now() if now is None else now
+        return strategy.window(moment)
+
+    def scale_weekly_calories(self, period, total):
+        return self._period_strategies[period].weekly(total)
+
+    def sum_burned_calories(self, activities, logs, start, end, announce_unknown):
+        total = 0
+        matched = []
+        for item in logs:
+            when = datetime.strptime(item.logged_at, "%Y-%m-%dT%H:%M:%S")
+            if when < start or when > end:
+                continue
+            per_hour = self._per_hour(activities, item.type)
+            if per_hour is None:
+                if announce_unknown:
+                    print("skipping unknown activity", item.type)
+                continue
+            burned = burned_calories(per_hour, float(item.minutes))
+            total += burned
+            matched.append(
+                create_calories_log(item.type, item.minutes, item.logged_at, burned)
+            )
+        return total, matched
+
+    def choose_lifestyle(self, weekly_calories, gender):
+        level = ActivityLevel.NOT_ACTIVE
+        for name in ActivityLevel:
+            if weekly_calories >= LIFESTYLE_ACTIVITY[name][gender][MIN_CAL_PER_WEEK]:
+                level = name
+        return level
+
+    def _per_hour(self, activities, activity_type):
+        for row in activities:
+            if row.name == activity_type:
+                return row.calories_per_60_min
+        return None
