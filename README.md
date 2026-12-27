@@ -39,42 +39,32 @@ graph TB
 
     client --> requestLog
     requestLog --> Handlers
-    getAct ~~~ postAct
-    postAct ~~~ postLog
-    postLog ~~~ undo
-    undo ~~~ getNotes
-    getNotes ~~~ getCal
-    getCal ~~~ postUser
-    postUser ~~~ stats
-    stats ~~~ targets
+    requestLog -->|updates| requests[Requests<br/>singleton/requests.py]
+    stats[GET stats] -->|reads| requests
 
-    getAct -->|reads| a1[activities.json]
-    postAct -->|writes| a2[activities.json]
-    postLog -->|reads| a3[activities.json]
-    postLog -->|writes| logs1[logs.json]
-    postLog -->|writes| notes1[notices.json]
-    undo -->|writes| logs2[logs.json]
-    getNotes -->|reads| notes2[notices.json]
-    getCal -->|reads| logs3[logs.json]
-    getCal -->|reads| a4[activities.json]
-    postUser -->|writes| user1[user.json]
-    stats -->|reads| requests[Requests<br/>singleton/requests.py]
-    targets --> facade[facades/targets.py]
-    facade -->|reads| user2[user.json]
-    facade -->|reads| logs4[logs.json]
-    facade -->|reads| a5[activities.json]
-    facade --> bands[LIFESTYLE_ACTIVITY<br/>models/const.py]
-    facade --> adapter[adapters/macros.py]
-    adapter -->|calls| macros[Macros API]
-    facade --> factory
-    adapter --> factory
+    postLog --> service[BusinessRulesService<br/>rules/business_rules.py]
+    undo --> service
+    getCal --> service
+    targets --> service
+
+    service --> day[DayPeriodStrategy]
+    service --> week[WeekPeriodStrategy]
+    service --> month[MonthPeriodStrategy]
+    service --> logCmd[LogSessionCommand]
+    service --> undoCmd[UndoLogCommand]
+    service --> bands[LIFESTYLE_ACTIVITY<br/>models/const.py]
+
+    Handlers --> facade[CaloriesAppFacade<br/>facades/calories_app.py]
+    facade --> database[DatabaseAdapter<br/>adapters/database.py]
+    facade --> macrosAdapter[MacrosAdapter<br/>adapters/macros.py]
+    database -->|reads and writes| files[data/*.json]
+    macrosAdapter -->|calls| macros[Macros API]
 
     Handlers --> factory[factories/records.py]
     getCal --> builder[builders/calories_response.py]
     factory --> models[models/data.py]
     builder --> models
     models --> enums[models/enums.py]
-    requestLog -->|updates| requests
 ```
 
 ## What it does
