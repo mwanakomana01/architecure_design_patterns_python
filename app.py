@@ -1,36 +1,30 @@
-import json
 from dataclasses import asdict
-from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 
 from builders.calories_response import CaloriesResponseBuilder
 from decorators.request_log import request_log
-from facades.targets import TargetsError, TargetsFacade
+from facades.calories_app import CaloriesAppFacade
 from factories.records import (
-    burned_calories,
-    create_activity_logged,
     create_activity_record,
-    create_activity_records,
     create_activity_request,
     create_activity_response,
-    create_calories_log,
     create_error,
-    create_log_records,
     create_log_request,
     create_log_response,
-    create_log_row,
-    create_notice_records,
     create_period_request,
     create_request_stats_response,
+    create_targets_response,
     create_user_profile_response,
     create_user_request,
-    create_weekly_goal_reached,
 )
-from models.enums import Gender, Period
+from models.enums import Gender
+from rules.business_rules import BusinessRulesService
 from singleton.requests import Requests
 
 app = Flask(__name__)
+facade = CaloriesAppFacade()
+business_rules = BusinessRulesService()
 
 
 @app.route("/log", methods=["POST"])
@@ -63,84 +57,28 @@ def _log_activity():
 
     incoming = create_log_request(activity_type, minutes)
 
-    activities_file = open("data/activities.json", "r")
-    activities = create_activity_records(json.loads(activities_file.read()))
-    activities_file.close()
-
-    found = None
-    for row in activities:
-        if row.name == incoming.type:
-            found = row
-            break
-
-    if found is None:
+    logged = business_rules.log_session(
+        facade.get_activities(),
+        facade.get_logs(),
+        facade.get_notices(),
+        incoming.type,
+        incoming.minutes,
+    )
+    if logged is None:
         return jsonify(asdict(create_error("unknown activity"))), 400
 
-    calories = burned_calories(found.calories_per_60_min, incoming.minutes)
-
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = create_log_records(json.loads(logs_file.read()))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    logged_at = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    entry = create_log_row(incoming.type, incoming.minutes, logged_at)
-    logs.append(entry)
-
-    out = open("data/logs.json", "w")
-    out.write(json.dumps([asdict(row) for row in logs], indent=2))
-    out.close()
-
-    print("saved", entry, "burned", calories)
-
-    week_start = datetime.now() - timedelta(days=7)
-    week_total = 0
-    for item in logs:
-        when = datetime.strptime(item.logged_at, "%Y-%m-%dT%H:%M:%S")
-        if when < week_start or when > datetime.now():
-            continue
-        activities_file = open("data/activities.json", "r")
-        catalog = create_activity_records(json.loads(activities_file.read()))
-        activities_file.close()
-        per_hour = None
-        for row in catalog:
-            if row.name == item.type:
-                per_hour = row.calories_per_60_min
-                break
-        if per_hour is None:
-            continue
-        week_total = week_total + burned_calories(per_hour, float(item.minutes))
-
-    try:
-        notices_file = open("data/notices.json", "r")
-        notices = create_notice_records(json.loads(notices_file.read()))
-        notices_file.close()
-    except Exception as err:
-        print("could not read notices", err)
-        notices = []
-
-    notices.append(
-        create_activity_logged(entry.type, entry.minutes, calories, entry.logged_at)
-    )
-    if week_total >= 500:
-        notices.append(create_weekly_goal_reached(week_total, entry.logged_at))
-        print("weekly goal reached", week_total)
-
-    notices_out = open("data/notices.json", "w")
-    notices_out.write(json.dumps([asdict(row) for row in notices], indent=2))
-    notices_out.close()
+    facade.update_logs(logged.logs)
+    print("saved", logged.entry, "burned", logged.calories)
+    facade.update_notices(logged.notices)
 
     response = create_log_response(
-        entry.type,
-        entry.minutes,
-        calories,
-        entry.logged_at,
-        week_total,
+        logged.entry.type,
+        logged.entry.minutes,
+        logged.calories,
+        logged.entry.logged_at,
+        logged.week_total,
         500,
-        week_total >= 500,
+        logged.week_total >= 500,
     )
     return jsonify(asdict(response)), 201
 
@@ -149,36 +87,20 @@ def _log_activity():
 @request_log
 def undo_log():
     print("undo last log")
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = create_log_records(json.loads(logs_file.read()))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    if len(logs) == 0:
+    undone = business_rules.undo_last(facade.get_logs())
+    if undone is None:
         return jsonify(asdict(create_error("nothing to undo"))), 400
 
-    removed = logs.pop()
-    out = open("data/logs.json", "w")
-    out.write(json.dumps([asdict(row) for row in logs], indent=2))
-    out.close()
-    print("undid", removed)
-    return jsonify(asdict(removed)), 200
+    facade.update_logs(undone.logs)
+    print("undid", undone.removed)
+    return jsonify(asdict(undone.removed)), 200
 
 
 @app.route("/notices", methods=["GET"])
 @request_log
 def list_notices():
     print("got a notices request")
-    try:
-        notices_file = open("data/notices.json", "r")
-        notices = create_notice_records(json.loads(notices_file.read()))
-        notices_file.close()
-    except Exception as err:
-        print("could not read notices", err)
-        notices = []
+    notices = facade.get_notices()
     return jsonify([asdict(row) for row in notices])
 
 
@@ -197,9 +119,7 @@ def stats():
 @request_log
 def list_activities():
     print("got an activities list request")
-    activities_file = open("data/activities.json", "r")
-    activities = create_activity_records(json.loads(activities_file.read()))
-    activities_file.close()
+    activities = facade.get_activities()
     responses = [
         create_activity_response(row.name, row.calories_per_60_min)
         for row in activities
@@ -248,9 +168,7 @@ def _add_activity():
 
     incoming = create_activity_request(name, calories_per_60_min)
 
-    activities_file = open("data/activities.json", "r")
-    activities = create_activity_records(json.loads(activities_file.read()))
-    activities_file.close()
+    activities = facade.get_activities()
 
     for row in activities:
         if row.name == incoming.name:
@@ -259,9 +177,7 @@ def _add_activity():
     entry = create_activity_record(incoming.name, incoming.calories_per_60_min)
     activities.append(entry)
 
-    out = open("data/activities.json", "w")
-    out.write(json.dumps([asdict(row) for row in activities], indent=2))
-    out.close()
+    facade.update_activities(activities)
 
     print("saved activity", entry)
     response = create_activity_response(entry.name, entry.calories_per_60_min)
@@ -277,54 +193,20 @@ def calories():
 def _calories():
     print("got a calories request", request.args)
     incoming = create_period_request(request.args.get("period"))
-    now = datetime.now()
-
-    if incoming.period == Period.DAY:
-        start = now - timedelta(days=1)
-    elif incoming.period == Period.WEEK:
-        start = now - timedelta(days=7)
-    elif incoming.period == Period.MONTH:
-        start = now - timedelta(days=30)
-    else:
+    window = business_rules.resolve_period_window(incoming.period)
+    if window is None:
         return jsonify(asdict(create_error("period must be day, week or month"))), 400
 
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = create_log_records(json.loads(logs_file.read()))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    total = 0
-    matched = []
-    for item in logs:
-        when = datetime.strptime(item.logged_at, "%Y-%m-%dT%H:%M:%S")
-        if when < start or when > now:
-            continue
-
-        activities_file = open("data/activities.json", "r")
-        activities = create_activity_records(json.loads(activities_file.read()))
-        activities_file.close()
-
-        per_hour = None
-        for row in activities:
-            if row.name == item.type:
-                per_hour = row.calories_per_60_min
-                break
-
-        if per_hour is None:
-            print("skipping unknown activity", item.type)
-            continue
-
-        burned = burned_calories(per_hour, float(item.minutes))
-        total = total + burned
-        matched.append(
-            create_calories_log(item.type, item.minutes, item.logged_at, burned)
-        )
+    total, matched = business_rules.sum_burned_calories(
+        facade.get_activities(),
+        facade.get_logs(),
+        window.start,
+        window.end,
+        announce_unknown=True,
+    )
 
     builder = CaloriesResponseBuilder()
-    builder.set_window(incoming.period, start, now)
+    builder.set_window(window.period, window.start, window.end)
     builder.add_totals(total, len(matched))
     builder.add_logs(matched)
     return jsonify(builder.get_result().to_dict())
@@ -395,9 +277,7 @@ def _save_user():
         incoming.goal,
     )
 
-    out = open("data/user.json", "w")
-    out.write(json.dumps(asdict(saved), indent=2))
-    out.close()
+    facade.update_user(saved)
 
     print("saved user", saved)
     return jsonify(asdict(saved)), 200
@@ -412,10 +292,46 @@ def daily_targets():
 def _daily_targets():
     print("got a targets request", request.args)
     incoming = create_period_request(request.args.get("period"))
-    try:
-        response = TargetsFacade().daily_targets(incoming.period)
-    except TargetsError as err:
-        return jsonify(asdict(create_error(err.message))), err.status
+    window = business_rules.resolve_period_window(incoming.period)
+    if window is None:
+        return jsonify(asdict(create_error("period must be day, week or month"))), 400
+
+    user = facade.get_user()
+    if user is None:
+        return jsonify(asdict(create_error("user is not saved"))), 400
+
+    fields = ("age", "gender", "weight_kg", "height_cm", "goal")
+    if any(field not in user for field in fields):
+        return jsonify(asdict(create_error("saved user is missing details"))), 400
+
+    saved_user = facade.get_user_record(user)
+    if saved_user.gender not in [item.value for item in Gender]:
+        return jsonify(asdict(create_error("saved user gender is not supported"))), 400
+
+    total, _ = business_rules.sum_burned_calories(
+        facade.get_activities(),
+        facade.get_logs(),
+        window.start,
+        window.end,
+        announce_unknown=True,
+    )
+    weekly = business_rules.scale_weekly_calories(window.period, total)
+    level = business_rules.choose_lifestyle(weekly, saved_user.gender)
+
+    targets = facade.get_targets(saved_user, level)
+    if not targets:
+        return jsonify(asdict(create_error("could not load daily targets"))), 502
+
+    response = create_targets_response(
+        window.period,
+        total,
+        weekly,
+        level.value.replace("_", " "),
+        targets[0]["activity"],
+        targets[0]["daily_targets"],
+        targets[0]["bmr"],
+        targets[0]["tdee"],
+    )
     return jsonify(asdict(response))
 
 
